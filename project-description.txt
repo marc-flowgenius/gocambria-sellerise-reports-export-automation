@@ -1,0 +1,7 @@
+Client Overview:
+Cambria is an Amazon agency managing multiple e-commerce clients. They need automated monthly reporting to replace manual CSV analysis.
+
+Project Goal:
+Transform Sellerise.com CSV exports into professional monthly reports delivered via Slack and Google Sheets, with AI-powered insights and month-over-month analysis.
+
+This project goal is to create an automated exporting of csv files from reports. To achieve this I need this to be built on django/selenium-hub/docker a Django restframework. 

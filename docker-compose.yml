@@ -1,0 +1,113 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: gocambria_bot
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d gocambria_bot"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Selenium Hub
+  selenium-hub:
+    image: selenium/hub:4.15.0-20231129
+    container_name: selenium-hub
+    ports:
+      - "4442:4442"
+      - "4443:4443"
+      - "4444:4444"
+    environment:
+      - GRID_MAX_SESSION=16
+      - GRID_BROWSER_TIMEOUT=300
+      - GRID_TIMEOUT=300
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4444/wd/hub/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Chrome Node
+  chrome:
+    build:
+      context: .
+      dockerfile: Dockerfile.chrome
+    shm_size: 2gb
+    depends_on:
+      - selenium-hub
+    environment:
+      - HUB_HOST=selenium-hub
+      - HUB_PORT=4444
+      - SE_EVENT_BUS_HOST=selenium-hub
+      - SE_EVENT_BUS_PUBLISH_PORT=4442
+      - SE_EVENT_BUS_SUBSCRIBE_PORT=4443
+      - NODE_MAX_INSTANCES=4
+      - NODE_MAX_SESSION=4
+      - DISPLAY=:99
+      - SE_SCREEN_WIDTH=1600
+      - SE_SCREEN_HEIGHT=900
+      - SE_SCREEN_DEPTH=24
+      - SE_START_XVFB=true
+      - SE_START_VNC=true
+    ports:
+      - "5900:5900"
+    volumes:
+      - /dev/shm:/dev/shm
+      - ./downloads:/home/seluser/downloads:rw
+    privileged: true
+    scale: 1
+
+  # Django Application
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - DEBUG=False
+      - SECRET_KEY=django-insecure-production-change-this
+      - ALLOWED_HOSTS=localhost,127.0.0.1,web
+      - DB_NAME=gocambria_bot
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - DB_HOST=db
+      - DB_PORT=5432
+      - SELENIUM_HUB_HOST=selenium-hub
+      - SELENIUM_HUB_PORT=4444
+      - DISPLAY=:99
+      - XAUTHORITY=/tmp/.X99-auth
+    volumes:
+      - .:/app
+      - ./downloads:/app/downloads
+      - ./screenshots:/app/screenshots
+      - ./logs:/app/logs
+      - /var/run/docker.sock:/var/run/docker.sock  # Allow Docker access
+    depends_on:
+      db:
+        condition: service_healthy
+      selenium-hub:
+        condition: service_healthy
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py collectstatic --noinput &&
+             python manage.py runserver 0.0.0.0:8000"
+    # healthcheck:
+    #   test: ["CMD", "curl", "-f", "http://localhost:8000/api/"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 5
+
+volumes:
+  postgres_data:
+
+networks:
+  default:
+    driver: bridge

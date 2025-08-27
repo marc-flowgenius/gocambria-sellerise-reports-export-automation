@@ -1,0 +1,1 @@
+# No models needed for simple browser automation

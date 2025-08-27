@@ -1,0 +1,17 @@
+# Extend the official Selenium Chrome image
+FROM selenium/node-chrome:4.15.0-20231129
+
+# Switch to root to make changes
+USER root
+
+# Create the downloads directory and Chrome profile directory with broad permissions
+RUN mkdir -p /home/seluser/downloads /home/seluser/.chrome-profile \
+    && chmod 777 /home/seluser/downloads \
+    && chmod 755 /home/seluser/.chrome-profile \
+    && chown -R seluser:seluser /home/seluser/.chrome-profile
+
+# Switch back to seluser
+USER seluser
+
+# Set the downloads directory as environment variable
+ENV CHROME_DOWNLOAD_DIR=/home/seluser/downloads
