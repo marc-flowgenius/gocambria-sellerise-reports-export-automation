@@ -151,7 +151,7 @@ screenshots/
 logs/
 
 # Docker
-.dockerignore
+# .dockerignore
 
 # macOS
 .DS_Store
