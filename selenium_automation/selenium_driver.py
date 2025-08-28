@@ -1302,6 +1302,17 @@ class SeleniumDriverManager:
                 f"\n🏪 Processing marketplace {i+1}/{len(all_marketplaces)}: {marketplace_name}"
             )
 
+            # Bug fix: If this is the first iteration (i == 0), click the second marketplace first
+            # then go back to the first one to avoid Canada to USA bug
+            if i == 0 and len(all_marketplaces) > 1:
+                print("🐛 First iteration bug fix: Clicking second marketplace first...")
+                temp_switch_result = self._switch_to_marketplace(all_marketplaces[1]["index"])
+                if temp_switch_result["success"]:
+                    time.sleep(2)
+                    print("🔄 Now switching back to first marketplace...")
+                else:
+                    print("⚠️ Temporary switch to second marketplace failed, proceeding normally...")
+
             # Always switch to the target marketplace to ensure we're on the right one
             switch_result = self._switch_to_marketplace(marketplace["index"])
             if not switch_result["success"]:
@@ -1377,6 +1388,17 @@ class SeleniumDriverManager:
                 f"\n🏪 Processing marketplace {i+1}/{len(all_marketplaces)}: {marketplace_name}"
             )
 
+            # Bug fix: If this is the first iteration (i == 0), click the second marketplace first
+            # then go back to the first one to avoid Canada to USA bug
+            if i == 0 and len(all_marketplaces) > 1:
+                print("🐛 First iteration bug fix: Clicking second marketplace first...")
+                temp_switch_result = self._switch_to_marketplace(all_marketplaces[1]["index"])
+                if temp_switch_result["success"]:
+                    time.sleep(2)
+                    print("🔄 Now switching back to first marketplace...")
+                else:
+                    print("⚠️ Temporary switch to second marketplace failed, proceeding normally...")
+
             # Always switch to the target marketplace to ensure we're on the right one
             switch_result = self._switch_to_marketplace(marketplace["index"])
             if not switch_result["success"]:
@@ -1448,6 +1470,17 @@ class SeleniumDriverManager:
             print(
                 f"\n🏪 Processing marketplace {i+1}/{len(all_marketplaces)}: {marketplace_name}"
             )
+
+            # Bug fix: If this is the first iteration (i == 0), click the second marketplace first
+            # then go back to the first one to avoid Canada to USA bug
+            if i == 0 and len(all_marketplaces) > 1:
+                print("🐛 First iteration bug fix: Clicking second marketplace first...")
+                temp_switch_result = self._switch_to_marketplace(all_marketplaces[1]["index"])
+                if temp_switch_result["success"]:
+                    time.sleep(2)
+                    print("🔄 Now switching back to first marketplace...")
+                else:
+                    print("⚠️ Temporary switch to second marketplace failed, proceeding normally...")
 
             # Always switch to the target marketplace to ensure we're on the right one
             switch_result = self._switch_to_marketplace(marketplace["index"])

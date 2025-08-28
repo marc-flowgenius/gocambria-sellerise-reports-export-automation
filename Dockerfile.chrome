@@ -4,11 +4,16 @@ FROM selenium/node-chrome:4.15.0-20231129
 # Switch to root to make changes
 USER root
 
-# Create the downloads directory and Chrome profile directory with broad permissions
+# Fix user ID mismatch - make seluser match host user (marc: 1000:1000)
+RUN usermod -u 1000 seluser \
+    && groupmod -g 1000 seluser \
+    && chown -R 1000:1000 /home/seluser
+
+# Create the downloads directory and Chrome profile directory with proper permissions
 RUN mkdir -p /home/seluser/downloads /home/seluser/.chrome-profile \
-    && chmod 777 /home/seluser/downloads \
-    && chmod 755 /home/seluser/.chrome-profile \
-    && chown -R seluser:seluser /home/seluser/.chrome-profile
+    && chown -R 1000:1000 /home/seluser/downloads /home/seluser/.chrome-profile \
+    && chmod 755 /home/seluser/downloads \
+    && chmod 755 /home/seluser/.chrome-profile
 
 # Switch back to seluser
 USER seluser
