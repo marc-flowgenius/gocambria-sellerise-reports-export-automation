@@ -870,6 +870,132 @@ class SeleniumDriverManager:
             print(f"❌ Failed to upload folder to Google Drive: {str(e)}")
             return None
 
+    def _upload_monthly_folder_to_drive(self) -> Dict[str, Any]:
+        """
+        Upload the current monthly folder (2025-08) to Google Drive after exports are completed.
+        
+        Returns:
+            dict: Result dictionary with success status and details
+        """
+        try:
+            if not self._authenticate_google_drive():
+                return {
+                    "success": False,
+                    "error": "Google Drive authentication failed",
+                    "drive_folder_id": None
+                }
+            
+            # Get current month folder
+            from datetime import datetime
+            current_month = datetime.now().strftime("%Y-%m")
+            
+            # Try to find the monthly folder in possible base directories
+            possible_base_dirs = [
+                "/app/downloads",
+                "/home/seluser/downloads", 
+                "/tmp/downloads",
+                os.path.expanduser("~/downloads"),
+                "./downloads",
+            ]
+            
+            monthly_folder_path = None
+            for base_dir in possible_base_dirs:
+                potential_path = os.path.join(base_dir, current_month)
+                if os.path.exists(potential_path) and os.path.isdir(potential_path):
+                    monthly_folder_path = potential_path
+                    break
+            
+            if not monthly_folder_path:
+                return {
+                    "success": False,
+                    "error": f"Monthly folder {current_month} not found in any download directory",
+                    "drive_folder_id": None
+                }
+            
+            print(f"📤 Uploading monthly folder {current_month} to Google Drive...")
+            print(f"📁 Source folder: {monthly_folder_path}")
+            
+            # Create the Drive folder with current month name
+            drive_folder_id = self._create_drive_folder(current_month)
+            
+            if not drive_folder_id:
+                return {
+                    "success": False, 
+                    "error": "Failed to create folder in Google Drive",
+                    "drive_folder_id": None
+                }
+            
+            # Get all files in the monthly folder
+            files_to_upload = []
+            for item in os.listdir(monthly_folder_path):
+                item_path = os.path.join(monthly_folder_path, item)
+                if os.path.isfile(item_path):
+                    files_to_upload.append(item_path)
+            
+            if not files_to_upload:
+                return {
+                    "success": False,
+                    "error": f"No files found in monthly folder {monthly_folder_path}",
+                    "drive_folder_id": drive_folder_id
+                }
+            
+            print(f"📤 Uploading {len(files_to_upload)} files from {current_month} folder...")
+            
+            # Upload all files with progress tracking
+            uploaded_files = []
+            failed_files = []
+            
+            for i, file_path in enumerate(files_to_upload, 1):
+                filename = os.path.basename(file_path)
+                print(f"⬆️ Uploading file {i}/{len(files_to_upload)}: {filename}")
+                
+                # Retry upload up to 3 times
+                file_id = None
+                for attempt in range(3):
+                    file_id = self._upload_file_to_drive(file_path, drive_folder_id)
+                    if file_id:
+                        break
+                    elif attempt < 2:
+                        print(f"⚠️ Upload attempt {attempt + 1} failed for {filename}, retrying...")
+                        time.sleep(2)
+                
+                if file_id:
+                    uploaded_files.append({"filename": filename, "drive_file_id": file_id})
+                    print(f"✅ Successfully uploaded: {filename}")
+                else:
+                    failed_files.append(filename)
+                    print(f"❌ Failed to upload: {filename}")
+            
+            # Generate results
+            success = len(uploaded_files) > 0
+            message = f"Uploaded {len(uploaded_files)}/{len(files_to_upload)} files from {current_month} folder"
+            
+            if failed_files:
+                message += f" (Failed: {len(failed_files)} files)"
+            
+            print(f"🎯 Google Drive upload completed: {message}")
+            
+            return {
+                "success": success,
+                "message": message,
+                "drive_folder_id": drive_folder_id,
+                "monthly_folder": current_month,
+                "uploaded_files": uploaded_files,
+                "failed_files": failed_files,
+                "total_files": len(files_to_upload),
+                "local_folder_path": monthly_folder_path
+            }
+            
+        except Exception as e:
+            error_msg = f"Failed to upload monthly folder to Google Drive: {str(e)}"
+            logger.error(error_msg)
+            print(f"❌ {error_msg}")
+            return {
+                "success": False,
+                "error": error_msg,
+                "drive_folder_id": None
+            }
+
     def _move_downloaded_files(self, marketplace_name: str = None) -> None:
         """
         Move recently downloaded files from default download directory to the organized folder structure.
@@ -1286,6 +1412,10 @@ class SeleniumDriverManager:
                 # Return summary of all report exports
                 successful_reports = [r for r in all_results if r["success"]]
                 failed_reports = [r for r in all_results if not r["success"]]
+                
+                # Upload monthly folder to Google Drive after all exports
+                print("\n📤 Starting Google Drive upload of monthly folder...")
+                drive_upload_result = self._upload_monthly_folder_to_drive()
 
                 return {
                     "success": len(successful_reports) > 0,
@@ -1294,6 +1424,7 @@ class SeleniumDriverManager:
                     "failed_reports": failed_reports,
                     "total_report_types": len(all_report_types),
                     "all_results": all_results,
+                    "google_drive_upload": drive_upload_result,
                 }
 
             # Single report type mode
@@ -1302,19 +1433,30 @@ class SeleniumDriverManager:
             self._update_download_preferences(download_folder)
 
             # Route to specific export function based on report type
+            export_result = None
             if report_type == "extended_info":
-                return self._export_extended_info_table(single_marketplace_only)
+                export_result = self._export_extended_info_table(single_marketplace_only)
             elif report_type == "product_summary":
-                return self._export_product_summary_table(single_marketplace_only)
+                export_result = self._export_product_summary_table(single_marketplace_only)
             elif report_type == "pnl":
-                return self._export_pnl_report(single_marketplace_only)
+                export_result = self._export_pnl_report(single_marketplace_only)
             elif report_type == "payouts":
-                return self._export_payouts_report(single_marketplace_only)
+                export_result = self._export_payouts_report(single_marketplace_only)
             else:
                 return {
                     "success": False,
                     "error": f"Unknown report type: {report_type}",
                 }
+            
+            # Upload monthly folder to Google Drive after single report export
+            print("\n📤 Starting Google Drive upload of monthly folder...")
+            drive_upload_result = self._upload_monthly_folder_to_drive()
+            
+            # Add Google Drive upload result to export result
+            if export_result:
+                export_result["google_drive_upload"] = drive_upload_result
+            
+            return export_result
 
         except Exception as e:
             error_msg = f"Export navigation failed: {str(e)}"

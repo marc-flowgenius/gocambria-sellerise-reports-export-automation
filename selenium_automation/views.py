@@ -322,6 +322,19 @@ def run_browser(request):
             report_mode_info = (
                 "all report types" if report_type is None else f"{report_type} report"
             )
+            
+            # Extract Google Drive upload information if available
+            google_drive_info = ""
+            drive_upload_result = None
+            if export_result and isinstance(export_result, dict):
+                drive_upload_result = export_result.get("google_drive_upload")
+                if drive_upload_result and drive_upload_result.get("success"):
+                    monthly_folder = drive_upload_result.get("monthly_folder", "2025-08")
+                    uploaded_files = len(drive_upload_result.get("uploaded_files", []))
+                    google_drive_info = f", Google Drive: {uploaded_files} files from {monthly_folder} folder uploaded"
+                elif drive_upload_result and not drive_upload_result.get("success"):
+                    google_drive_info = ", Google Drive upload failed"
+            
             return JsonResponse(
                 {
                     "success": True,
@@ -329,11 +342,12 @@ def run_browser(request):
                     "current_url": final_url,
                     "title": final_title,
                     "export_result": export_result,
-                    "info": f"Browser was automatically closed after completion ({marketplace_mode_info}, {report_mode_info})",
+                    "info": f"Browser was automatically closed after completion ({marketplace_mode_info}, {report_mode_info}{google_drive_info})",
                     "session_count": len(active_sessions),
                     "cleaned_sessions": cleanup_count,
                     "single_marketplace_only": single_marketplace_only,
                     "report_type": report_type,
+                    "google_drive_upload": drive_upload_result,
                 }
             )
         else:
