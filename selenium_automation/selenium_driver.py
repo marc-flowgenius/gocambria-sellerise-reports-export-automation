@@ -469,15 +469,19 @@ class SeleniumDriverManager:
 
     def _get_latest_download_folder(self, report_type: str) -> str:
         """
-        Get the latest (most recent) download folder for a specific report type.
+        Get the current monthly download folder (all report types in same folder).
 
         Args:
-            report_type: Type of report to find latest folder for
+            report_type: Type of report (kept for compatibility, not used in folder structure)
 
         Returns:
-            str: Path to the latest folder, None if not found
+            str: Path to the current monthly folder, None if not found
         """
         try:
+            # Get current month in YYYY-MM format
+            now = datetime.now()
+            month_str = now.strftime("%Y-%m")
+
             possible_base_dirs = [
                 "/app/downloads",
                 "/home/seluser/downloads",
@@ -486,27 +490,21 @@ class SeleniumDriverManager:
                 "./downloads",
             ]
 
-            latest_folder = None
-            latest_time = 0
-
             for base_dir in possible_base_dirs:
-                report_dir = os.path.join(base_dir, report_type)
-                if os.path.exists(report_dir):
-                    # Get all subdirectories (timestamp folders)
-                    for folder_name in os.listdir(report_dir):
-                        folder_path = os.path.join(report_dir, folder_name)
-                        if os.path.isdir(folder_path):
-                            # Get modification time of the folder
-                            folder_time = os.path.getmtime(folder_path)
-                            if folder_time > latest_time:
-                                latest_time = folder_time
-                                latest_folder = folder_path
+                # Check for current month's folder: base_dir/YYYY-MM
+                monthly_folder = os.path.join(base_dir, month_str)
+                if os.path.exists(monthly_folder):
+                    logger.info(
+                        f"Found current monthly download folder: {monthly_folder}"
+                    )
+                    print(f"📁 Current monthly folder: {month_str}/ (all report types)")
+                    return monthly_folder
 
-            if latest_folder:
-                logger.info(f"Found latest download folder: {latest_folder}")
-                print(f"📁 Latest folder: {os.path.basename(latest_folder)}")
-
-            return latest_folder
+            # If no existing folder found, return None so it gets created
+            logger.info(
+                f"No existing monthly folder found for {report_type} in {month_str}"
+            )
+            return None
 
         except Exception as e:
             logger.error(f"Error finding latest download folder: {str(e)}")
@@ -514,22 +512,20 @@ class SeleniumDriverManager:
 
     def _create_download_folder(self, report_type: str) -> str:
         """
-        Create a timestamped folder for downloads based on report type.
+        Create a monthly folder for downloads (all report types in same folder).
 
         Args:
-            report_type: Type of report (extended_info, product_summary, pnl, payouts)
+            report_type: Type of report (kept for compatibility, not used in folder structure)
 
         Returns:
             str: Path to the created download folder
         """
         try:
-            # Get current timestamp
+            # Get current month in YYYY-MM format
             now = datetime.now()
-            date_str = now.strftime("%Y-%m-%d")
-            hour = now.strftime("%H")
-            minute = now.strftime("%M")
+            month_str = now.strftime("%Y-%m")
 
-            # Create folder structure: /downloads/<report_type>/2025-08-01-<hour>-<minutes>/
+            # Create folder structure: /downloads/2025-08/ (all report types)
             # Try multiple possible base directories - prioritize host-accessible locations
             possible_base_dirs = [
                 "/app/downloads",  # Should be accessible from host if volume mounted
@@ -558,14 +554,15 @@ class SeleniumDriverManager:
             if not base_download_dir:
                 raise Exception("No writable download directory found")
 
-            folder_name = f"{date_str}-{hour}-{minute}"
-            download_folder = os.path.join(base_download_dir, report_type, folder_name)
+            # Create monthly folder structure: downloads/2025-08/
+            download_folder = os.path.join(base_download_dir, month_str)
 
             # Create the directory if it doesn't exist
             os.makedirs(download_folder, exist_ok=True)
 
-            logger.info(f"Created download folder: {download_folder}")
-            print(f"📁 Created download folder: {download_folder}")
+            logger.info(f"Created monthly download folder: {download_folder}")
+            print(f"📁 Created monthly download folder: {download_folder}")
+            print(f"📅 Monthly structure: {month_str}/ (all report types)")
             print(
                 f"🏠 Host accessible path: Use 'docker exec <container> ls -la {download_folder}' to verify"
             )
@@ -1222,35 +1219,97 @@ class SeleniumDriverManager:
                 logger.debug(f"Retry attempt {attempt + 1} failed: {str(e)}")
                 time.sleep(1)  # Reduced retry delay
 
-    def navigate_to_export(self, report_type: str = "payouts") -> Dict[str, Any]:
+    def navigate_to_export(
+        self, report_type=None, single_marketplace_only: bool = False
+    ) -> Dict[str, Any]:
         """
         Navigate to specified report page, cycle through all marketplaces and export data for each.
 
         Args:
             report_type: Type of report to export. Options:
-                - "extended_info" (default): https://sellerise.com/sales-profit?section=extendedInfoTable
+                - "extended_info": https://sellerise.com/sales-profit?section=extendedInfoTable
                 - "product_summary": https://sellerise.com/sales-profit?section=productSummaryTable
                 - "pnl": https://sellerise.com/pnl
                 - "payouts": https://sellerise.com/payouts
+                - None: Export all four report types
+            single_marketplace_only: If True, only process the first marketplace
         """
         time.sleep(1)
         try:
             if not self.driver:
                 raise WebDriverException("Driver not initialized")
 
+            # If report_type is None, loop through all four report types
+            if report_type is None:
+                print(
+                    "🔄 Running all report types: extended_info, product_summary, pnl, payouts"
+                )
+                all_report_types = [
+                    "extended_info",
+                    "product_summary",
+                    "pnl",
+                    "payouts",
+                ]
+                all_results = []
+
+                for current_report_type in all_report_types:
+                    print(f"\n📊 Processing report type: {current_report_type}")
+
+                    # Create download folder for this report type
+                    download_folder = self._create_download_folder(current_report_type)
+                    self._update_download_preferences(download_folder)
+
+                    # Route to specific export function
+                    if current_report_type == "extended_info":
+                        result = self._export_extended_info_table(
+                            single_marketplace_only
+                        )
+                    elif current_report_type == "product_summary":
+                        result = self._export_product_summary_table(
+                            single_marketplace_only
+                        )
+                    elif current_report_type == "pnl":
+                        result = self._export_pnl_report(single_marketplace_only)
+                    elif current_report_type == "payouts":
+                        result = self._export_payouts_report(single_marketplace_only)
+
+                    result["report_type"] = current_report_type
+                    all_results.append(result)
+
+                    if result["success"]:
+                        print(f"✅ {current_report_type} export completed successfully")
+                    else:
+                        print(
+                            f"❌ {current_report_type} export failed: {result.get('error', 'Unknown error')}"
+                        )
+
+                # Return summary of all report exports
+                successful_reports = [r for r in all_results if r["success"]]
+                failed_reports = [r for r in all_results if not r["success"]]
+
+                return {
+                    "success": len(successful_reports) > 0,
+                    "message": f"Completed {len(successful_reports)}/{len(all_report_types)} report types successfully",
+                    "successful_reports": successful_reports,
+                    "failed_reports": failed_reports,
+                    "total_report_types": len(all_report_types),
+                    "all_results": all_results,
+                }
+
+            # Single report type mode
             # Create download folder for this report type
             download_folder = self._create_download_folder(report_type)
             self._update_download_preferences(download_folder)
 
             # Route to specific export function based on report type
             if report_type == "extended_info":
-                return self._export_extended_info_table()
+                return self._export_extended_info_table(single_marketplace_only)
             elif report_type == "product_summary":
-                return self._export_product_summary_table()
+                return self._export_product_summary_table(single_marketplace_only)
             elif report_type == "pnl":
-                return self._export_pnl_report()
+                return self._export_pnl_report(single_marketplace_only)
             elif report_type == "payouts":
-                return self._export_payouts_report()
+                return self._export_payouts_report(single_marketplace_only)
             else:
                 return {
                     "success": False,
@@ -1263,7 +1322,9 @@ class SeleniumDriverManager:
             print(f"❌ {error_msg}")
             return {"success": False, "error": error_msg}
 
-    def _export_extended_info_table(self) -> Dict[str, Any]:
+    def _export_extended_info_table(
+        self, single_marketplace_only: bool = False
+    ) -> Dict[str, Any]:
         """
         Export extended info table report - this is the current working implementation.
         URL: https://sellerise.com/sales-profit?section=extendedInfoTable
@@ -1302,10 +1363,10 @@ class SeleniumDriverManager:
                 f"\n🏪 Processing marketplace {i+1}/{len(all_marketplaces)}: {marketplace_name}"
             )
 
-            # Bug fix: If this is the first iteration (i == 0), click the second marketplace first
-            # then go back to the first one to avoid Canada to USA bug
+            # Additional bug fix: If this is the first iteration (i == 0), click the second marketplace first
+            # then go back to the first one to avoid Canada to USA bug (double protection with _switch_to_marketplace)
             if i == 0 and len(all_marketplaces) > 1:
-                print("🐛 First iteration bug fix: Clicking second marketplace first...")
+                print("🐛 Export method bug fix: Clicking second marketplace first...")
                 temp_switch_result = self._switch_to_marketplace(all_marketplaces[1]["index"])
                 if temp_switch_result["success"]:
                     time.sleep(2)
@@ -1313,7 +1374,7 @@ class SeleniumDriverManager:
                 else:
                     print("⚠️ Temporary switch to second marketplace failed, proceeding normally...")
 
-            # Always switch to the target marketplace to ensure we're on the right one
+            # Switch to the target marketplace (bug fix also handled in _switch_to_marketplace method)
             switch_result = self._switch_to_marketplace(marketplace["index"])
             if not switch_result["success"]:
                 print(
@@ -1337,6 +1398,11 @@ class SeleniumDriverManager:
             else:
                 print(f"✅ Export successful for marketplace {marketplace_name}")
 
+            # Break after first marketplace if single_marketplace_only is enabled
+            if single_marketplace_only:
+                print("🏪 Single marketplace mode: stopping after first marketplace")
+                break
+
         # Return summary of all exports
         successful_exports = [r for r in export_results if r["success"]]
         failed_exports = [r for r in export_results if not r["success"]]
@@ -1349,7 +1415,9 @@ class SeleniumDriverManager:
             "total_marketplaces": len(all_marketplaces),
         }
 
-    def _export_product_summary_table(self) -> Dict[str, Any]:
+    def _export_product_summary_table(
+        self, single_marketplace_only: bool = False
+    ) -> Dict[str, Any]:
         """
         Export product summary table report.
         URL: https://sellerise.com/sales-profit?section=productSummaryTable
@@ -1388,10 +1456,10 @@ class SeleniumDriverManager:
                 f"\n🏪 Processing marketplace {i+1}/{len(all_marketplaces)}: {marketplace_name}"
             )
 
-            # Bug fix: If this is the first iteration (i == 0), click the second marketplace first
-            # then go back to the first one to avoid Canada to USA bug
+            # Additional bug fix: If this is the first iteration (i == 0), click the second marketplace first
+            # then go back to the first one to avoid Canada to USA bug (double protection with _switch_to_marketplace)
             if i == 0 and len(all_marketplaces) > 1:
-                print("🐛 First iteration bug fix: Clicking second marketplace first...")
+                print("🐛 Export method bug fix: Clicking second marketplace first...")
                 temp_switch_result = self._switch_to_marketplace(all_marketplaces[1]["index"])
                 if temp_switch_result["success"]:
                     time.sleep(2)
@@ -1399,7 +1467,7 @@ class SeleniumDriverManager:
                 else:
                     print("⚠️ Temporary switch to second marketplace failed, proceeding normally...")
 
-            # Always switch to the target marketplace to ensure we're on the right one
+            # Switch to the target marketplace (bug fix also handled in _switch_to_marketplace method)
             switch_result = self._switch_to_marketplace(marketplace["index"])
             if not switch_result["success"]:
                 print(
@@ -1422,6 +1490,11 @@ class SeleniumDriverManager:
             else:
                 print(f"✅ Export successful for marketplace {marketplace_name}")
 
+            # Break after first marketplace if single_marketplace_only is enabled
+            if single_marketplace_only:
+                print("🏪 Single marketplace mode: stopping after first marketplace")
+                break
+
         # Return summary of all exports
         successful_exports = [r for r in export_results if r["success"]]
         failed_exports = [r for r in export_results if not r["success"]]
@@ -1434,7 +1507,9 @@ class SeleniumDriverManager:
             "total_marketplaces": len(all_marketplaces),
         }
 
-    def _export_pnl_report(self) -> Dict[str, Any]:
+    def _export_pnl_report(
+        self, single_marketplace_only: bool = False
+    ) -> Dict[str, Any]:
         """
         Export P&L report.
         URL: https://sellerise.com/pnl
@@ -1471,10 +1546,10 @@ class SeleniumDriverManager:
                 f"\n🏪 Processing marketplace {i+1}/{len(all_marketplaces)}: {marketplace_name}"
             )
 
-            # Bug fix: If this is the first iteration (i == 0), click the second marketplace first
-            # then go back to the first one to avoid Canada to USA bug
+            # Additional bug fix: If this is the first iteration (i == 0), click the second marketplace first
+            # then go back to the first one to avoid Canada to USA bug (double protection with _switch_to_marketplace)
             if i == 0 and len(all_marketplaces) > 1:
-                print("🐛 First iteration bug fix: Clicking second marketplace first...")
+                print("🐛 Export method bug fix: Clicking second marketplace first...")
                 temp_switch_result = self._switch_to_marketplace(all_marketplaces[1]["index"])
                 if temp_switch_result["success"]:
                     time.sleep(2)
@@ -1482,7 +1557,7 @@ class SeleniumDriverManager:
                 else:
                     print("⚠️ Temporary switch to second marketplace failed, proceeding normally...")
 
-            # Always switch to the target marketplace to ensure we're on the right one
+            # Switch to the target marketplace (bug fix also handled in _switch_to_marketplace method)
             switch_result = self._switch_to_marketplace(marketplace["index"])
             if not switch_result["success"]:
                 print(
@@ -1505,6 +1580,11 @@ class SeleniumDriverManager:
             else:
                 print(f"✅ Export successful for marketplace {marketplace_name}")
 
+            # Break after first marketplace if single_marketplace_only is enabled
+            if single_marketplace_only:
+                print("🏪 Single marketplace mode: stopping after first marketplace")
+                break
+
         # Return summary of all exports
         successful_exports = [r for r in export_results if r["success"]]
         failed_exports = [r for r in export_results if not r["success"]]
@@ -1518,14 +1598,14 @@ class SeleniumDriverManager:
         }
 
     def _export_payouts_report(
-        self, test_single_marketplace: bool = False
+        self, single_marketplace_only: bool = False
     ) -> Dict[str, Any]:
         """
         Export payouts report.
         URL: https://sellerise.com/payouts
 
         Args:
-            test_single_marketplace: If True, only export from the first marketplace for testing
+            single_marketplace_only: If True, only export from the first marketplace
         """
         payouts_url = "https://sellerise.com/payouts"
 
@@ -1551,7 +1631,7 @@ class SeleniumDriverManager:
             all_marketplaces = [{"name": "Current", "index": 0}]
 
         # Limit to first marketplace for testing if requested
-        if test_single_marketplace:
+        if single_marketplace_only:
             all_marketplaces = all_marketplaces[:1]  # Only take the first marketplace
             print(
                 f"🧪 TESTING MODE: Limited to first marketplace only ({all_marketplaces[0]['name']})"
@@ -1566,24 +1646,18 @@ class SeleniumDriverManager:
                 f"\n🏪 Processing marketplace {i+1}/{len(all_marketplaces)}: {marketplace_name}"
             )
 
-            # Bug fix: If this is the first iteration (i == 0), click the second marketplace first
-            # then go back to the first one to avoid Canada to USA bug
+            # Additional bug fix for payouts: If this is the first iteration (i == 0), click the second marketplace first
+            # then go back to the first one to avoid Canada to USA bug (double protection with _switch_to_marketplace)
             if i == 0 and len(all_marketplaces) > 1:
-                print(
-                    "🐛 First iteration bug fix: Clicking second marketplace first..."
-                )
-                temp_switch_result = self._switch_to_marketplace(
-                    all_marketplaces[1]["index"]
-                )
+                print("🐛 Payouts method bug fix: Clicking second marketplace first...")
+                temp_switch_result = self._switch_to_marketplace(all_marketplaces[1]["index"])
                 if temp_switch_result["success"]:
                     time.sleep(2)
                     print("🔄 Now switching back to first marketplace...")
                 else:
-                    print(
-                        "⚠️ Temporary switch to second marketplace failed, proceeding normally..."
-                    )
+                    print("⚠️ Temporary switch to second marketplace failed, proceeding normally...")
 
-            # Always switch to the target marketplace to ensure we're on the right one
+            # Switch to the target marketplace (bug fix also handled in _switch_to_marketplace method)
             switch_result = self._switch_to_marketplace(marketplace["index"])
             if not switch_result["success"]:
                 print(
@@ -1603,6 +1677,11 @@ class SeleniumDriverManager:
                 print(f"❌ Export failed for marketplace {marketplace_name}")
             else:
                 print(f"✅ Export successful for marketplace {marketplace_name}")
+
+            # Break after first marketplace if single_marketplace_only is enabled (redundant but safe)
+            if single_marketplace_only:
+                print("🏪 Single marketplace mode: stopping after first marketplace")
+                break
 
         # Return summary of all exports
         successful_exports = [r for r in export_results if r["success"]]
@@ -2036,6 +2115,69 @@ class SeleniumDriverManager:
             )
 
             if marketplace_index < len(marketplace_elements):
+                # Bug fix for index 0: Click index 1 first, then USA element, then go back to index 0
+                if marketplace_index == 0 and len(marketplace_elements) > 1:
+                    print(
+                        "🐛 Index 0 bug fix: Clicking index 1 first to avoid Canada selection..."
+                    )
+                    try:
+                        # Click index 1 temporarily
+                        temp_element = marketplace_elements[1]
+                        self.driver.execute_script(
+                            "arguments[0].scrollIntoView({behavior: 'smooth', block: 'center'});",
+                            temp_element,
+                        )
+                        time.sleep(0.5)
+                        temp_clickable = WebDriverWait(self.driver, 5).until(
+                            EC.element_to_be_clickable(temp_element)
+                        )
+                        temp_clickable.click()
+                        print("🔄 Temporary click on index 1 successful")
+                        time.sleep(2)
+
+                        # Now look for and click USA element
+                        try:
+                            usa_element = temp_element.find_element(
+                                By.XPATH, ".//h4[contains(text(),'USA')]"
+                            )
+                            if usa_element and usa_element.is_displayed():
+                                usa_element.click()
+                                print("🇺🇸 Clicked USA element on index 1")
+                                time.sleep(1)
+                            else:
+                                print(
+                                    "⚠️ USA element not found on index 1, continuing normally"
+                                )
+                        except Exception as usa_e:
+                            print(f"⚠️ Could not click USA element on index 1: {usa_e}")
+
+                        print("🔄 Now proceeding to click index 0...")
+                        
+                        # Re-open marketplace menu since it might have closed after USA click
+                        try:
+                            print("🔄 Re-opening marketplace menu after temporary click...")
+                            time.sleep(1)  # Small delay to let previous action settle
+                            marketplaces_menu = self.wait.until(
+                                EC.element_to_be_clickable((By.XPATH, "//div[@id='marketplaces-menu']"))
+                            )
+                            marketplaces_menu.click()
+                            time.sleep(3)  # Longer wait for menu to fully open
+                            
+                            # Re-find marketplace elements after re-opening menu
+                            marketplace_elements = self.driver.find_elements(
+                                By.XPATH,
+                                "//div[@id='marketplaces-menu']//div[contains(@class,'marketplaces-menu__link')]",
+                            )
+                            print(f"📊 Re-found {len(marketplace_elements)} marketplace elements after re-opening menu")
+                            
+                        except Exception as reopen_e:
+                            print(f"⚠️ Failed to re-open marketplace menu: {reopen_e}")
+                        
+                    except Exception as temp_e:
+                        print(
+                            f"⚠️ Temporary index 1 click failed: {temp_e}, proceeding normally"
+                        )
+
                 target_element = marketplace_elements[marketplace_index]
 
                 # Scroll element into view within the dropdown container
@@ -2086,10 +2228,34 @@ class SeleniumDriverManager:
 
                     time.sleep(2)
 
+                    # Debug: Check what marketplace was actually selected
+                    if marketplace_index == 0:
+                        print("🔍 Debugging index 0 click - checking what marketplace was selected...")
+                        try:
+                            # Check for both USA and Canada text to debug what happened
+                            canada_elements = target_element.find_elements(By.XPATH, ".//h4[contains(text(),'Canada')]")
+                            usa_elements = target_element.find_elements(By.XPATH, ".//h4[contains(text(),'USA')]")
+                            
+                            if canada_elements:
+                                print("🇨🇦 DEBUG: Canada element found in index 0 - bug fix may not have worked")
+                            if usa_elements:
+                                print("🇺🇸 DEBUG: USA element found in index 0 - bug fix worked correctly")
+                            if not canada_elements and not usa_elements:
+                                print("🔍 DEBUG: Neither USA nor Canada found - checking marketplace content...")
+                                marketplace_text = target_element.text
+                                print(f"🔍 Marketplace content: {marketplace_text[:100]}...")
+                                
+                        except Exception as debug_e:
+                            print(f"⚠️ Debug check failed: {debug_e}")
+
                     # Look for USA text in multiple possible locations after clicking
                     usa_found = False
                     usa_selectors = [
                         ".//h4[contains(text(),'USA')]",  # Within the clicked element
+                        ".//span[contains(text(),'USA')]",  # Alternative span element
+                        ".//div[contains(text(),'USA')]",   # Alternative div element
+                        ".//h3[contains(text(),'USA')]",    # Alternative h3 element
+                        ".//h5[contains(text(),'USA')]",    # Alternative h5 element
                     ]
 
                     for selector in usa_selectors:
@@ -3071,7 +3237,7 @@ class SeleniumDriverManager:
             self._update_download_preferences(download_folder)
 
             # Call payouts export with testing parameter
-            return self._export_payouts_report(test_single_marketplace=True)
+            return self._export_payouts_report(single_marketplace_only=True)
 
         except Exception as e:
             error_msg = f"Test export navigation failed: {str(e)}"

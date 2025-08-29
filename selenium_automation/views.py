@@ -8,28 +8,27 @@ from .selenium_driver import SeleniumDriverManager
 
 logger = logging.getLogger(__name__)
 
+
 def get_sellerise_credentials():
     """
     Get Sellerise credentials from environment variables.
-    
+
     Returns:
         dict: Credentials dictionary with email and password
-        
+
     Raises:
         ValueError: If credentials are not found in environment variables
     """
-    email = os.getenv('SELLERISE_EMAIL')
-    password = os.getenv('SELLERISE_PASSWORD')
-    
+    email = os.getenv("SELLERISE_EMAIL")
+    password = os.getenv("SELLERISE_PASSWORD")
+
     if not email or not password:
         raise ValueError(
             "Sellerise credentials not found. Please set SELLERISE_EMAIL and SELLERISE_PASSWORD environment variables."
         )
-    
-    return {
-        "email": email,
-        "password": password
-    }
+
+    return {"email": email, "password": password}
+
 
 # Global session tracker to manage active browser sessions
 active_sessions = []
@@ -228,15 +227,37 @@ def run_browser(request):
     """
     Simple endpoint to run a Selenium browser for testing/viewing via VNC.
     Auto-cleans dead sessions before creating new ones.
+
+    POST parameters:
+        single_marketplace_only (bool, optional): If True, only process the first marketplace
+        report_type (str, optional): Type of report to export. Options:
+            - "extended_info": Export extended info table
+            - "product_summary": Export product summary table
+            - "pnl": Export P&L report
+            - "payouts": Export payouts report (default)
+            - None: Export all four report types
     """
     driver_manager = None
     try:
         credentials = get_sellerise_credentials()
     except ValueError as e:
-        return JsonResponse({
-            "success": False,
-            "error": str(e)
-        })
+        return JsonResponse({"success": False, "error": str(e)})
+
+    # Get single marketplace option from request
+    single_marketplace_only = (
+        request.data.get("single_marketplace_only", False)
+        if hasattr(request, "data")
+        else False
+    )
+    if not single_marketplace_only:
+        single_marketplace_only = (
+            request.POST.get("single_marketplace_only", "false").lower() == "true"
+        )
+    else:
+        print("Single Marketplace is TRUE")
+
+    # Get report type from request
+    report_type = None
     try:
         # Force cleanup ALL sessions for clean restart
         cleanup_count = _force_cleanup_all_sessions()
@@ -258,13 +279,19 @@ def run_browser(request):
                 # Check if we're actually on the dashboard (already logged in)
                 if "dashboard" in driver_manager.driver.current_url.lower():
                     # Already logged in, proceed directly to export
-                    export_result = driver_manager.navigate_to_export()
+                    export_result = driver_manager.navigate_to_export(
+                        report_type=report_type,
+                        single_marketplace_only=single_marketplace_only,
+                    )
                 else:
                     # Not logged in, go through signin flow
                     login_result = driver_manager.login_to_sellerise(credentials)
                     if login_result["success"]:
                         # Navigate to export page after successful login
-                        export_result = driver_manager.navigate_to_export()
+                        export_result = driver_manager.navigate_to_export(
+                            report_type=report_type,
+                            single_marketplace_only=single_marketplace_only,
+                        )
                     else:
                         return JsonResponse(
                             {
@@ -287,6 +314,14 @@ def run_browser(request):
                 except Exception as close_error:
                     logger.warning(f"Error closing driver: {close_error}")
 
+            marketplace_mode_info = (
+                "single marketplace only"
+                if single_marketplace_only
+                else "all marketplaces"
+            )
+            report_mode_info = (
+                "all report types" if report_type is None else f"{report_type} report"
+            )
             return JsonResponse(
                 {
                     "success": True,
@@ -294,9 +329,11 @@ def run_browser(request):
                     "current_url": final_url,
                     "title": final_title,
                     "export_result": export_result,
-                    "info": "Browser was automatically closed after completion",
+                    "info": f"Browser was automatically closed after completion ({marketplace_mode_info}, {report_mode_info})",
                     "session_count": len(active_sessions),
                     "cleaned_sessions": cleanup_count,
+                    "single_marketplace_only": single_marketplace_only,
+                    "report_type": report_type,
                 }
             )
         else:
@@ -365,15 +402,12 @@ def test_google_drive_upload(request):
     try:
         credentials = get_sellerise_credentials()
     except ValueError as e:
-        return JsonResponse({
-            "success": False,
-            "error": str(e)
-        })
-    
+        return JsonResponse({"success": False, "error": str(e)})
+
     try:
         # Force cleanup ALL sessions for clean restart
         cleanup_count = _force_cleanup_all_sessions()
-        
+
         # Create a browser instance
         driver_manager = SeleniumDriverManager()
         driver_manager.create_driver(headless=False)  # Non-headless to see in VNC
@@ -391,14 +425,20 @@ def test_google_drive_upload(request):
                 if "dashboard" in driver_manager.driver.current_url.lower():
                     # Already logged in, proceed directly to test export
                     print("🧪 Already logged in, starting Google Drive upload test...")
-                    export_result = driver_manager.test_google_drive_upload_single_marketplace()
+                    export_result = (
+                        driver_manager.test_google_drive_upload_single_marketplace()
+                    )
                 else:
                     # Not logged in, go through signin flow
                     login_result = driver_manager.login_to_sellerise(credentials)
                     if login_result["success"]:
                         # Start Google Drive test after successful login
-                        print("🧪 Login successful, starting Google Drive upload test...")
-                        export_result = driver_manager.test_google_drive_upload_single_marketplace()
+                        print(
+                            "🧪 Login successful, starting Google Drive upload test..."
+                        )
+                        export_result = (
+                            driver_manager.test_google_drive_upload_single_marketplace()
+                        )
                     else:
                         return JsonResponse(
                             {
@@ -416,8 +456,9 @@ def test_google_drive_upload(request):
                 # Keep browser open for a moment to see results in VNC (optional)
                 print("🎯 Test completed. Browser will close in 10 seconds...")
                 import time
+
                 time.sleep(10)
-                
+
                 # Close the browser after the test is complete
                 try:
                     driver_manager.close_driver()
@@ -453,6 +494,9 @@ def test_google_drive_upload(request):
         if driver_manager:
             driver_manager.close_driver()
         return JsonResponse(
-            {"success": False, "error": f"Failed to run Google Drive upload test: {str(e)}"}, 
-            status=500
+            {
+                "success": False,
+                "error": f"Failed to run Google Drive upload test: {str(e)}",
+            },
+            status=500,
         )
