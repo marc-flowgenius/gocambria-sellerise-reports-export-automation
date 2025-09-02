@@ -1,0 +1,151 @@
+# Production-optimized multi-stage Dockerfile for Django application
+# ================================================================
+
+# Build stage - Dependencies and compilation
+FROM python:3.11-slim as dependencies
+
+# Build arguments
+ARG BUILDKIT_INLINE_CACHE=1
+
+# Set environment variables for build
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_DEFAULT_TIMEOUT=100
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    pkg-config \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create virtual environment
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# Copy and install Python dependencies
+COPY requirements.txt .
+RUN pip install --upgrade pip setuptools wheel \
+    && pip install --no-deps -r requirements.txt \
+    && pip install --no-deps gunicorn[gevent] \
+    && pip install --no-deps celery[redis] \
+    && pip install --no-deps django-celery-beat \
+    && pip install --no-deps django-health-check \
+    && pip install --no-deps pyautogui pynput
+
+# Production stage
+FROM python:3.11-slim as production
+
+# Build arguments
+ARG BUILD_DATE
+ARG VCS_REF
+ARG VERSION
+
+# Labels for metadata
+LABEL maintainer="your-email@domain.com" \
+      org.label-schema.build-date=$BUILD_DATE \
+      org.label-schema.vcs-ref=$VCS_REF \
+      org.label-schema.version=$VERSION \
+      org.label-schema.schema-version="1.0"
+
+# Set production environment variables
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    DJANGO_SETTINGS_MODULE=gocambria_bot.settings \
+    PATH="/opt/venv/bin:$PATH" \
+    DEBIAN_FRONTEND=noninteractive
+
+# Install runtime system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    # Database connectivity
+    libpq5 \
+    # Health checks and monitoring
+    curl \
+    # GUI automation dependencies
+    xdotool \
+    wmctrl \
+    xvfb \
+    python3-tk \
+    python3-dev \
+    scrot \
+    # Process management
+    tini \
+    # Security and system tools
+    dumb-init \
+    ca-certificates \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /tmp/* \
+    && rm -rf /var/tmp/*
+
+# Create application user with restricted permissions
+RUN groupadd -r -g 1000 django \
+    && useradd -r -u 1000 -g django -d /app -s /bin/bash django
+
+# Create application directories with proper permissions
+RUN mkdir -p /app/{logs,downloads,screenshots,staticfiles,media} \
+    && chown -R django:django /app \
+    && chmod 755 /app
+
+# Copy virtual environment from dependencies stage
+COPY --from=dependencies --chown=django:django /opt/venv /opt/venv
+
+# Set working directory
+WORKDIR /app
+
+# Copy application files with proper ownership
+COPY --chown=django:django . .
+
+# Create additional directories and set permissions
+RUN mkdir -p /app/run \
+    && chown -R django:django /app \
+    && chmod +x manage.py \
+    && find /app -type d -exec chmod 755 {} + \
+    && find /app -type f -exec chmod 644 {} + \
+    && chmod +x manage.py
+
+# Switch to non-root user
+USER django
+
+# Collect static files (with error handling)
+RUN python manage.py collectstatic --noinput --clear || echo "Static files collection failed, continuing..."
+
+# Create startup script
+RUN echo '#!/bin/bash\nset -e\n\n# Wait for database\necho "Waiting for database..."\nwhile ! python manage.py dbshell --command="SELECT 1;" >/dev/null 2>&1; do\n  echo "Database is unavailable - sleeping"\n  sleep 1\ndone\necho "Database is up!"\n\n# Run migrations\necho "Running database migrations..."\npython manage.py migrate --noinput\n\n# Collect static files\necho "Collecting static files..."\npython manage.py collectstatic --noinput --clear\n\n# Create superuser if specified\nif [ "$DJANGO_SUPERUSER_EMAIL" ] && [ "$DJANGO_SUPERUSER_PASSWORD" ]; then\n  echo "Creating superuser..."\n  python manage.py shell -c "\nfrom django.contrib.auth import get_user_model;\nUser = get_user_model();\nif not User.objects.filter(email=\"$DJANGO_SUPERUSER_EMAIL\").exists():\n    User.objects.create_superuser(\"$DJANGO_SUPERUSER_EMAIL\", \"$DJANGO_SUPERUSER_EMAIL\", \"$DJANGO_SUPERUSER_PASSWORD\")\n    print(\"Superuser created successfully\")\nelse:\n    print(\"Superuser already exists\")\n"\nfi\n\necho "Starting application..."\nexec "$@"' > /app/entrypoint.sh \
+    && chmod +x /app/entrypoint.sh
+
+# Security: Remove write permissions from sensitive files
+RUN find /app -name "*.py" -type f -exec chmod 644 {} + \
+    && find /app -name "*.json" -type f -exec chmod 644 {} +
+
+# Health check with improved reliability
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:8000/health/ || curl -f http://localhost:8000/ || exit 1
+
+# Expose application port
+EXPOSE 8000
+
+# Use tini as init system for proper signal handling
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint.sh"]
+
+# Default command with optimized Gunicorn configuration
+CMD ["gunicorn", \
+     "--bind", "0.0.0.0:8000", \
+     "--workers", "4", \
+     "--worker-class", "gevent", \
+     "--worker-connections", "1000", \
+     "--timeout", "300", \
+     "--keepalive", "5", \
+     "--max-requests", "1000", \
+     "--max-requests-jitter", "50", \
+     "--preload", \
+     "--access-logfile", "-", \
+     "--error-logfile", "-", \
+     "--log-level", "info", \
+     "--capture-output", \
+     "--enable-stdio-inheritance", \
+     "gocambria_bot.wsgi:application"]
